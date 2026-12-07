@@ -1,21 +1,46 @@
 plugins {
-    id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
+    id 'com.android.application' version '8.7.3' apply true
+    id 'org.jetbrains.kotlin.android' version '2.0.21' apply true
 }
 
 android {
-    namespace 'dz.archive.inventory'
+    namespace 'com.archive.server'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'dz.archive.inventory'
-        minSdk 23
-        targetSdk 32
+        applicationId "com.archive.server"
+        minSdk 24
+        targetSdk 35
         versionCode 1
-        versionName '1.0'
+        versionName "1.0"
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['.']
+            kotlin.srcDirs = ['.']
+            res.srcDirs = ['res']
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
     }
 }
 
 dependencies {
-    implementation 'org.nanohttpd:nanohttpd:2.3.1'
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
 }
