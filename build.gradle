@@ -18,7 +18,6 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            java.srcDirs = ['.']
             kotlin.srcDirs = ['.']
             res.srcDirs = ['res']
         }
@@ -37,6 +36,12 @@ android {
 
     kotlinOptions {
         jvmTarget = '17'
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'compileDebugKotlin') {
+        task.mustRunAfter('desugarDebugFileDependencies')
     }
 }
 
