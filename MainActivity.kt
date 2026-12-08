@@ -1,237 +1,110 @@
 
 package dz.archive.inventory
 
-import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.WindowManager
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceError
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.graphics.Color
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.Inet4Address
-import java.net.NetworkInterface
+import android.os.IBinder
+import android.util.Log
 
-class MainActivity : Activity() {
+class ArchiveServerService : Service() {
 
-    private lateinit var web: WebView
-    private lateinit var info: TextView
-    private val handler = Handler(Looper.getMainLooper())
-    private var activityClosed = false
-    private var pageLoaded = false
+    private var server: ArchiveHttpServer? = null
 
-    private val checkRunnable = object : Runnable {
-        override fun run() {
-            checkServer()
-        }
+    companion object {
+        private const val TAG = "ArchiveServerService"
+        private const val PORT = 8080
+        private const val NOTIFICATION_ID = 41
+        private const val CHANNEL_ID = "archive_server"
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-        }
-
-        info = TextView(this).apply {
-            textSize = 15f
-            setPadding(16, 16, 16, 16)
-            setTextColor(Color.BLACK)
-            text = "جاري تشغيل خادم الأرشيف...\nيرجى الانتظار."
-        }
-
-        root.addView(
-            info,
-            LinearLayout.LayoutParams(-1, -2)
-        )
-
-        web = WebView(this).apply {
-            setBackgroundColor(Color.WHITE)
-
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = true
-            settings.allowContentAccess = true
-            settings.javaScriptCanOpenWindowsAutomatically = true
-
-            webChromeClient = WebChromeClient()
-
-            webViewClient = object : WebViewClient() {
-
-                override fun onPageFinished(
-                    view: WebView?,
-                    url: String?
-                ) {
-                    super.onPageFinished(view, url)
-
-                    if (!activityClosed) {
-                        pageLoaded = true
-
-                        info.text =
-                            "خادم الأرشيف يعمل بنجاح.\n" +
-                            "عنوان الاتصال بالحواسيب:\n" +
-                            localAddresses().joinToString("\n") {
-                                "http://$it:8080"
-                            } +
-                            "\n\nتأكد من اتصال الحواسيب بنقطة اتصال الهاتف."
-                    }
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-
-                    if (request?.isForMainFrame == true && !activityClosed) {
-                        info.text =
-                            "تعذر فتح صفحة الأرشيف.\n" +
-                            "جارٍ إعادة المحاولة..."
-                        handler.postDelayed(checkRunnable, 2000)
-                    }
-                }
-            }
-        }
-
-        root.addView(
-            web,
-            LinearLayout.LayoutParams(-1, 0, 1f)
-        )
-
-        setContentView(root)
+    override fun onCreate() {
+        super.onCreate()
 
         try {
-            val serviceIntent =
-                Intent(this, ArchiveServerService::class.java)
+            startForeground(
+                NOTIFICATION_ID,
+                makeNotification()
+            )
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
+            val store = ArchiveStore(applicationContext)
+
+            server = ArchiveHttpServer(
+                applicationContext,
+                store
+            ).also {
+                it.start(PORT, false)
             }
 
-            info.text = "جاري تشغيل خادم الأرشيف...\nيرجى الانتظار."
-
-            handler.postDelayed(checkRunnable, 500)
+            Log.i(TAG, "Archive server started on port $PORT")
 
         } catch (e: Exception) {
-            info.text =
-                "تعذر تشغيل خادم الأرشيف.\n" +
-                (e.message ?: "خطأ غير معروف")
+
+            Log.e(TAG, "Failed to start archive server", e)
+
+            stopSelf()
         }
     }
 
-    private fun checkServer() {
+    private fun makeNotification(): Notification {
 
-        if (activityClosed || pageLoaded) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
-        Thread {
-            var ready = false
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "خادم جرد الأرشيف",
+                NotificationManager.IMPORTANCE_LOW
+            )
 
-            try {
-                val connection =
-                    URL("http://127.0.0.1:8080/api/status")
-                        .openConnection() as HttpURLConnection
+            val manager =
+                getSystemService(NotificationManager::class.java)
 
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 2500
-                connection.readTimeout = 2500
-                connection.connect()
+            manager.createNotificationChannel(channel)
+        }
 
-                ready = connection.responseCode == 200
-                connection.disconnect()
-
-            } catch (_: Exception) {
-                ready = false
+        val builder =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                Notification.Builder(this)
             }
 
-            handler.post {
-
-                if (activityClosed || pageLoaded) return@post
-
-                if (ready) {
-                    info.text = "تم تشغيل الخادم. جاري فتح الأرشيف..."
-                    web.loadUrl("http://127.0.0.1:8080/")
-                } else {
-                    info.text =
-                        "جاري انتظار خادم الأرشيف...\n" +
-                        "يرجى الانتظار، لا تغلق التطبيق."
-
-                    handler.postDelayed(checkRunnable, 1500)
-                }
-            }
-
-        }.start()
+        return builder
+            .setContentTitle("جرد الأرشيف")
+            .setContentText(
+                "خادم المزامنة يعمل على المنفذ $PORT"
+            )
+            .setSmallIcon(android.R.drawable.ic_menu_save)
+            .setOngoing(true)
+            .build()
     }
 
-    private fun localAddresses(): List<String> {
-
-        val result = linkedSetOf<String>()
-
-        try {
-            val interfaces = NetworkInterface.getNetworkInterfaces()
-
-            while (interfaces.hasMoreElements()) {
-                val ni = interfaces.nextElement()
-
-                if (!ni.isUp || ni.isLoopback) continue
-
-                val addresses = ni.inetAddresses
-
-                while (addresses.hasMoreElements()) {
-                    val address = addresses.nextElement()
-
-                    if (
-                        address is Inet4Address &&
-                        !address.isLoopbackAddress &&
-                        !address.isLinkLocalAddress
-                    ) {
-                        result.add(address.hostAddress ?: "")
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        result.remove("")
-
-        if (result.isEmpty()) {
-            result.add("192.168.43.1")
-        }
-
-        return result.toList()
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+        return START_STICKY
     }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (::web.isInitialized && web.canGoBack()) {
-            web.goBack()
-        } else {
-            super.onBackPressed()
-        }
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
     }
 
     override fun onDestroy() {
-        activityClosed = true
-        handler.removeCallbacksAndMessages(null)
 
-        if (::web.isInitialized) {
-            web.stopLoading()
-            web.destroy()
+        try {
+            server?.stop()
+            Log.i(TAG, "Archive server stopped")
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping archive server", e)
         }
+
+        server = null
 
         super.onDestroy()
     }
